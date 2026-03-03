@@ -22,6 +22,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/pborman/uuid"
 	"golang.org/x/net/context"
@@ -551,6 +552,13 @@ func (hp *hostPath) ControllerModifyVolume(ctx context.Context, req *csi.Control
 // CreateSnapshot uses tar command to create snapshot for hostpath volume. The tar command can quickly create
 // archives of entire directories. The host image must have "tar" binaries in /bin, /usr/sbin, or /usr/bin.
 func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotRequest) (*csi.CreateSnapshotResponse, error) {
+	// Fail if /tmp/create-error exists
+	if _, err := os.Stat("/tmp/create-error"); err == nil {
+		klog.V(2).Infof("JSAF CreateSnapshot: new snapshot %s", req.GetName())
+		time.Sleep(5 * time.Second)
+		return nil, status.Error(codes.DeadlineExceeded, fmt.Sprintf("JSAF timed out first snapshot error %s", req.GetName()))
+	}
+
 	if err := hp.validateControllerServiceRequest(csi.ControllerServiceCapability_RPC_CREATE_DELETE_SNAPSHOT); err != nil {
 		klog.V(3).Infof("invalid create snapshot req: %v", req)
 		return nil, err
@@ -632,6 +640,7 @@ func (hp *hostPath) CreateSnapshot(ctx context.Context, req *csi.CreateSnapshotR
 }
 
 func (hp *hostPath) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotRequest) (*csi.DeleteSnapshotResponse, error) {
+	klog.V(2).Infof("JSAF DeleteSnapshot: starting")
 	// Check arguments
 	if len(req.GetSnapshotId()) == 0 {
 		return nil, status.Error(codes.InvalidArgument, "Snapshot ID missing in request")
@@ -642,6 +651,12 @@ func (hp *hostPath) DeleteSnapshot(ctx context.Context, req *csi.DeleteSnapshotR
 		return nil, err
 	}
 	snapshotID := req.GetSnapshotId()
+
+	// Fail if /tmp/delete-error exists
+	if _, err := os.Stat("/tmp/delete-error"); err == nil {
+		klog.V(2).Infof("JSAF DeleteSnapshot: failing because /tmp/delete-error exists")
+		return nil, status.Error(codes.Internal, "JSAF delete snapshot failed due to /tmp/delete-error")
+	}
 
 	// Lock before acting on global state. A production-quality
 	// driver might use more fine-grained locking.
